@@ -28,7 +28,7 @@ jobs:
       - name: Download latest daily EUR/USD history
         run: python scripts/download_data.py --symbol 'EURUSD=X' --period '5y' --interval '1d'
       - name: Process one daily paper-trading check
-        run: python scripts/paper_trader.py --csv 'data/EURUSD=X.csv' --state 'state/paper_state.json' --report 'reports/daily_paper_report.json' --capital 100000
+        run: python -m scripts.paper_trader --csv 'data/EURUSD=X.csv' --state 'state/paper_state.json' --report 'reports/daily_paper_report.json' --capital 100000
       - name: Persist paper state
         run: |
           git config user.name 'github-actions[bot]'
