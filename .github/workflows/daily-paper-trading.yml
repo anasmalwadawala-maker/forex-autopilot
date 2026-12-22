@@ -1,46 +1,94 @@
-name: Daily Forex paper trading
+name: Forex Auto Paper Mode
+
 on:
   schedule:
+    # 05:30 Asia/Kolkata, Monday-Friday
     - cron: '30 5 * * 1-5'
       timezone: 'Asia/Kolkata'
   workflow_dispatch:
+    inputs:
+      symbol:
+        description: Yahoo Finance symbol for paper simulation
+        required: true
+        default: 'EURUSD=X'
+        type: string
+      capital:
+        description: Starting virtual balance (not real money)
+        required: true
+        default: '100000'
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/daily-paper-trading.yml'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'requirements.txt'
+
 permissions:
   contents: write
+
 concurrency:
-  group: forex-autopilot-daily-paper
+  group: forex-autopilot-paper-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   paper-trading:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
+
       - name: Install dependencies
-        run: pip install -r requirements.txt
-      - name: Run all tests
+        run: python -m pip install -r requirements.txt
+
+      - name: Run automated tests
         run: python -m unittest discover -s tests -v
-      - name: Download latest daily EUR/USD history
-        run: python scripts/download_data.py --symbol 'EURUSD=X' --period '5y' --interval '1d'
-      - name: Process one daily paper-trading check
-        run: python scripts/paper_trader.py --csv 'data/EURUSD=X.csv' --state 'state/paper_state.json' --report 'reports/daily_paper_report.json' --capital 100000
-      - name: Persist paper state
+
+      # Pull requests validate the code only. They never download market data,
+      # mutate paper state, or publish a paper-trading report.
+      - name: Download latest daily market history
+        if: github.event_name != 'pull_request'
+        env:
+          PAPER_SYMBOL: ${{ inputs.symbol || 'EURUSD=X' }}
+        run: python scripts/download_data.py --symbol "$PAPER_SYMBOL" --period '5y' --interval '1d'
+
+      - name: Run automatic paper-trading cycle
+        if: github.event_name != 'pull_request'
+        env:
+          PAPER_SYMBOL: ${{ inputs.symbol || 'EURUSD=X' }}
+          PAPER_CAPITAL: ${{ inputs.capital || '100000' }}
+        run: |
+          python -m scripts.paper_trader \
+            --csv "data/${PAPER_SYMBOL}.csv" \
+            --state 'state/paper_state.json' \
+            --report 'reports/daily_paper_report.json' \
+            --capital "$PAPER_CAPITAL"
+
+      - name: Persist paper-only state
+        if: github.event_name != 'pull_request'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add state/paper_state.json
           if ! git diff --cached --quiet; then
-            git commit -m 'Update daily paper trading state'
+            git commit -m 'Update automatic paper-trading state'
             git push
           fi
-      - name: Upload daily report
+
+      - name: Upload paper-trading report
+        if: github.event_name != 'pull_request' && always()
         uses: actions/upload-artifact@v4
         with:
-          name: forex-autopilot-daily-paper-${{ github.run_number }}
+          name: forex-autopilot-paper-report-${{ github.run_number }}
           path: reports/daily_paper_report.json
+          if-no-files-found: warn
           retention-days: 30
